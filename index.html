@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<title>CookiePilot — Autonomous Cookie Clicker Mod for Steam Workshop</title>
+	<meta name="description" content="Open-source Steam Workshop autopilot for Cookie Clicker v2.053 with payback-based buying, Golden Cookie combos, all 4 minigames, autonomous ascensions, and native refresh-rate rendering." />
+	<meta name="theme-color" content="#d49836" />
+	<meta property="og:type" content="website" />
+	<meta property="og:url" content="https://ancymon.dev/CookiePilot/" />
+	<meta property="og:title" content="CookiePilot — Autonomous Cookie Clicker Mod" />
+	<meta property="og:description" content="Full progression automation for Cookie Clicker on Steam Workshop with native refresh-rate rendering and Steam achievements enabled." />
+	<meta property="og:image" content="https://ancymon.dev/CookiePilot/assets/banner.png" />
+	<meta name="twitter:card" content="summary_large_image" />
+	<link rel="icon" type="image/png" href="assets/icon.png" />
+	<link rel="preconnect" href="https://fonts.googleapis.com" />
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+	<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Merriweather:wght@700;900&display=swap" rel="stylesheet" />
+	<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+	<header class="nav">
+		<div class="container nav-inner">
+			<a class="brand" href="#top">
+				<img src="assets/icon.png" alt="CookiePilot emblem" width="32" height="32" />
+				<span>CookiePilot</span>
+			</a>
+			<nav class="nav-links">
+				<a href="#features">Features</a>
+				<a href="#engine">Engine</a>
+				<a href="#install">Install</a>
+				<a href="#faq">FAQ</a>
+				<a class="btn btn-sm" href="https://github.com/ancym0n/CookiePilot" target="_blank" rel="noopener">GitHub</a>
+			</nav>
+		</div>
+	</header>
+
+	<main id="top">
+		<section class="hero">
+			<div class="container hero-grid">
+				<div class="hero-copy">
+					<span class="pill">Steam Workshop Mod &middot; Cookie Clicker v2.053</span>
+					<h1>Autonomous Cookie Clicker, at Native Refresh Rate.</h1>
+					<p class="lead">
+						Full end-to-end autopilot from zero cookies through late-game ascensions. Exact payback-based buying, Grimoire &amp; Godzamok combos, all four minigames, and a decoupled high-Hz renderer that never breaks 30 Hz game physics.
+					</p>
+					<div class="cta-row">
+						<a class="btn btn-primary" href="#install">Install Mod</a>
+						<a class="btn btn-ghost" href="https://github.com/ancym0n/CookiePilot" target="_blank" rel="noopener">View Source (GPLv3)</a>
+					</div>
+					<div class="metrics">
+						<div class="metric">
+							<strong>50 / s</strong>
+							<span>Exact vanilla click cap</span>
+						</div>
+						<div class="metric">
+							<strong>&lt; 1 ms</strong>
+							<span>Avg render frame time</span>
+						</div>
+						<div class="metric">
+							<strong>4 / 4</strong>
+							<span>Minigames automated</span>
+						</div>
+						<div class="metric">
+							<strong>Enabled</strong>
+							<span>Steam achievements</span>
+						</div>
+					</div>
+				</div>
+				<div class="hero-art">
+					<img src="assets/icon.png" alt="CookiePilot clockwork cookie emblem" class="hero-emblem" />
+				</div>
+			</div>
+		</section>
+
+		<section class="preview-band">
+			<div class="container">
+				<figure class="shot-frame">
+					<img src="assets/screenshot.png" alt="CookiePilot floating HUD running inside Cookie Clicker v2.053" loading="lazy" />
+					<figcaption>Compact gilded HUD showing live render frame time, click cadence, payback lookahead target, and per-subsystem toggles.</figcaption>
+				</figure>
+			</div>
+		</section>
+
+		<section id="features" class="section">
+			<div class="container">
+				<div class="section-head">
+					<h2>Every Layer of the Bakery, Automated</h2>
+					<p>Built cleanly against Cookie Clicker v2.053 internals with zero external dependencies and full save persistence.</p>
+				</div>
+				<div class="card-grid">
+					<article class="card">
+						<h3>Native Refresh-Rate Loop</h3>
+						<p>Decouples Cookie Clicker's deterministic 30 Hz logic from display rendering. <code>Game.Draw()</code> runs on <code>requestAnimationFrame</code> with fractional interpolation for smooth 60–360 Hz visuals while buffs, lumps, and physics stay 100% accurate.</p>
+					</article>
+					<article class="card">
+						<h3>Zero-Lag Precision Clicker</h3>
+						<p>Frame-aligned click accumulator sustains an exact 50 clicks/sec even on 60 Hz panels with zero polling timers. Throttles particle &amp; audio floods during automated bursts and includes optional overdrive presets.</p>
+					</article>
+					<article class="card">
+						<h3>Payback Economy Engine</h3>
+						<p>Dry-runs <code>Game.CalculateGains()</code> cleanly without leaking CpS achievements or inflating <code>cookiesPsRawHighest</code>. Scores every building and upgrade by <code>wait + payback</code> with save-up lookahead and Lucky bank reserves.</p>
+					</article>
+					<article class="card">
+						<h3>Shimmers, Fortunes &amp; Wrinklers</h3>
+						<p>Collects Golden Cookies, Reindeer, Cookie Storms, and Fortune news tickers. Holds Wrath Cookies during active Click Frenzy or Dragonflight combos and preserves Shiny Wrinklers automatically.</p>
+					</article>
+					<article class="card">
+						<h3>All 4 Minigames</h3>
+						<p>Casts Force the Hand of Fate during Frenzy/Building Specials, runs Godzamok sell-and-rebuy bursts, slots Pantheon spirits, mean-reversion trades the Stock Market, and breeds all 34 Garden plants across optimal soils.</p>
+					</article>
+					<article class="card">
+						<h3>Lumps, Dragon, Santa &amp; Ascensions</h3>
+						<p>Harvests ripe Sugar Lumps, follows the optimal building-level roadmap, evolves Santa, trains and pets Krumblor, cycles Seasons for drops, cashes out with Earth Shatterer + Chocolate Egg, buys Heavenly Upgrades, sets Permanent Slots, and reincarnates.</p>
+					</article>
+				</div>
+			</div>
+		</section>
+
+		<section id="engine" class="section section-alt">
+			<div class="container split">
+				<div>
+					<span class="pill">Performance Architecture</span>
+					<h2>Why Mutating <code>Game.fps</code> Breaks Cookie Clicker</h2>
+					<p>
+						Most framerate mods overwrite <code>Game.fps</code> to match your monitor. Because Cookie Clicker hardcodes <code>Game.fps</code> inside buff durations, shimmer lifespans, lump timers, and <code>Game.T % N</code> checks, raising it speeds up or desyncs game logic and burns 4–8x CPU.
+					</p>
+					<p>
+						CookiePilot keeps <code>Game.fps === 30</code> untouched, accumulates real elapsed time into fixed 30 Hz logic steps, and interpolates visual-only counters during <code>requestAnimationFrame</code>—delivering sub-millisecond frames at native display Hz with adaptive throttling if frame budgets tighten late-game.
+					</p>
+				</div>
+				<div class="code-box">
+					<div class="code-head">Decoupled Frame Pipeline</div>
+					<pre><code>requestAnimationFrame(now)
+  ├─ accumulate(dt)
+  ├─ while (acc >= 33.33ms)
+  │    ├─ Game.Logic()         // exact 30 Hz physics &amp; buffs
+  │    ├─ Shimmers &amp; Economy   // payback + combo hooks
+  │    └─ Minigames &amp; Meta     // Grimoire, Garden, Market
+  ├─ Clicker.step(now)         // frame-aligned 50/s accumulator
+  └─ Game.Draw(T + alpha)      // smooth native-Hz canvas pass</code></pre>
+				</div>
+			</div>
+		</section>
+
+		<section id="install" class="section">
+			<div class="container">
+				<div class="section-head">
+					<h2>Installation</h2>
+					<p>Works directly as a Steam Workshop mod or a local Steam mod folder.</p>
+				</div>
+				<div class="steps-grid">
+					<div class="step">
+						<span class="step-num">1</span>
+						<h3>Clone &amp; Build</h3>
+						<p>Clone the repository and assemble the clean Steam Workshop folder containing only <code>info.txt</code>, <code>main.js</code>, and <code>thumbnail.png</code>.</p>
+						<pre><code>git clone https://github.com/ancym0n/CookiePilot.git
+cd CookiePilot
+npm run build</code></pre>
+					</div>
+					<div class="step">
+						<span class="step-num">2</span>
+						<h3>Install into Cookie Clicker</h3>
+						<p>Copy <code>dist/workshop/CookiePilot/</code> into Cookie Clicker's <code>resources/app/mods/local/</code> directory (or run <code>npm run sync:steam</code> on Linux).</p>
+						<pre><code>npm run sync:steam</code></pre>
+					</div>
+					<div class="step">
+						<span class="step-num">3</span>
+						<h3>Enable in Game</h3>
+						<p>Open Cookie Clicker &rarr; <strong>Options &rarr; Manage mods</strong>, enable <strong>CookiePilot</strong>, and restart. All settings live in the floating HUD and <strong>Options &rarr; CookiePilot</strong>.</p>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<section id="faq" class="section section-alt">
+			<div class="container faq-wrap">
+				<div class="section-head">
+					<h2>FAQ</h2>
+				</div>
+				<details open>
+					<summary>Does CookiePilot disable Steam Achievements?</summary>
+					<p>No. <code>info.txt</code> sets <code>"AllowSteamAchievs": 1</code>, so Steam achievements continue unlocking normally while CookiePilot is enabled.</p>
+				</details>
+				<details>
+					<summary>Does it trigger "Cheated cookies taste awful"?</summary>
+					<p>Never. Every automated click goes through <code>Game.ClickCookie()</code> and <code>Game.Earn()</code>, keeping <code>Game.cookiesEarned &gt;= Game.cookies</code> at all times.</p>
+				</details>
+				<details>
+					<summary>Can I disable specific modules like Auto Ascend or Overdrive clicking?</summary>
+					<p>Yes. Every subsystem—clicker rate, smart buying, Lucky reserve, Wrath cookies, Shiny protection, each minigame, Dragon/Santa/Lumps, Seasons, Auto Ascend, and Native Refresh Rate—can be toggled independently from the HUD or Options menu and saves with your Cookie Clicker file.</p>
+				</details>
+				<details>
+					<summary>Does it work on high-refresh-rate displays (120 / 144 / 240 Hz)?</summary>
+					<p>Yes. Rendering syncs automatically to <code>requestAnimationFrame</code> at whatever refresh rate your monitor uses while keeping DOM store passes capped to 6 updates/sec and game simulation locked to 30 Hz.</p>
+				</details>
+			</div>
+		</section>
+	</main>
+
+	<footer class="footer">
+		<div class="container footer-inner">
+			<div>
+				<strong>CookiePilot</strong> &middot; Created by <a href="https://ancymon.dev" target="_blank" rel="noopener">ancymon</a>
+			</div>
+			<div class="footer-links">
+				<a href="https://github.com/ancym0n/CookiePilot" target="_blank" rel="noopener">GitHub</a>
+				<a href="https://github.com/ancym0n/CookiePilot/blob/main/LICENSE" target="_blank" rel="noopener">GPLv3 License</a>
+				<a href="https://ancymon.dev" target="_blank" rel="noopener">ancymon.dev</a>
+			</div>
+		</div>
+	</footer>
+</body>
+</html>
