@@ -9,7 +9,7 @@
 	// --- config ---
 	var MOD_ID = 'cookiepilot';
 	var MOD_NAME = 'CookiePilot';
-	var MOD_VERSION = '1.0.0';
+	var MOD_VERSION = '1.1.0';
 	var MOD_URL = 'https://ancymon.dev/CookiePilot/';
 	var REPO_URL = 'https://github.com/ancym0n/CookiePilot';
 
@@ -106,8 +106,10 @@
 		var origLoop = null;
 		var origTextParticlesUpdate = null;
 		var origNotesDraw = null;
+		var origDrawBuildings = null;
 
 		var lastNow = 0;
+		var lastRafAt = 0;
 		var accumulator = 0;
 		var prevCookiesd = 0;
 		var prevBigCookieSize = 1;
@@ -121,27 +123,53 @@
 		var logicStepsThisFrame = 0;
 		var throttleLevel = 0;
 
-		var lastCookieMarkup = '';
-
 		var onFrameCallback = null;
 		var onLogicCallback = null;
 
+		function safeCall(fn, arg) {
+			if (!fn) return;
+			try {
+				fn(arg);
+			} catch (err) {
+				// Keep the main loop and clicker alive if a subsystem or another mod throws
+			}
+		}
+
+		function keepAwake() {
+			if (Pilot.config.enabled) {
+				Game.lastActivity = Game.time || Date.now();
+				Game.delayTimeouts = 0;
+				if (Game.timedout) {
+					Game.timedout = 0;
+				}
+			}
+		}
+
 		function stepLogic() {
+			keepAwake();
 			if (Game.timedout) return;
+
 			prevCookiesd = Game.cookiesd;
 			prevBigCookieSize = Game.BigCookieSize;
 
 			Game.catchupLogic = 0;
-			Game.Logic();
+			try {
+				Game.Logic();
+			} catch (err) {
+				// Never let a transient error in a third-party hook halt the loop
+			}
 			Game.time = Date.now();
 			Game.loopT++;
 			logicStepsThisFrame++;
 
-			// Keep text particles and notifications ticking at native 30 Hz cadence
-			if (origTextParticlesUpdate && !Game.OnAscend) origTextParticlesUpdate.call(Game);
-			if (origNotesDraw) origNotesDraw.call(Game);
+			if (origTextParticlesUpdate && !Game.OnAscend) {
+				try { origTextParticlesUpdate.call(Game); } catch (err) {}
+			}
+			if (origNotesDraw) {
+				try { origNotesDraw.call(Game); } catch (err) {}
+			}
 
-			if (onLogicCallback) onLogicCallback();
+			safeCall(onLogicCallback);
 		}
 
 		function renderInterpolated(now, alpha) {
@@ -152,10 +180,10 @@
 			var savedCookiesd = Game.cookiesd;
 			var savedSize = Game.BigCookieSize;
 			var savedDrawT = Game.drawT;
-			var savedFancy = Game.prefs.fancy;
 			var savedAnimate = Game.prefs.animate;
+			var cursorObj = Game.Objects && Game.Objects['Cursor'];
+			var savedCursorAmt = cursorObj ? cursorObj.amount : 0;
 
-			// Advance fractional T for smooth shines, milk, cursors, and starfield
 			Game.T = savedT + alpha;
 			if (prevCookiesd > 0 && savedCookiesd >= prevCookiesd) {
 				Game.cookiesd = prevCookiesd + (savedCookiesd - prevCookiesd) * alpha;
@@ -164,44 +192,42 @@
 				Game.BigCookieSize = prevBigCookieSize + (savedSize - prevBigCookieSize) * alpha;
 			}
 
-			// Only allow DOM store/background-pattern passes on frames that ran a logic step
-			// so drawT%5 still fires 6 times/sec instead of spamming DOM at 144/240 Hz.
+			// Gate heavy DOM store passes and building canvas strips to 30 Hz logic frames
 			var allowSlowDom = logicStepsThisFrame > 0;
 			if (!allowSlowDom && savedDrawT % 5 === 0) {
 				Game.drawT = savedDrawT + 1;
 			}
 
-			if (throttleLevel >= 2) {
+			// Building strips only advance on 30 Hz ticks; skipping redundant 144Hz redraws saves major CPU/GPU
+			if (!allowSlowDom || throttleLevel >= 2) {
 				Game.prefs.animate = 0;
 			}
 
-			var cookiesEl = l('cookies');
+			// Cull off-screen cursor rings (> 250 cursors render outside #sectionLeft) strictly during Draw
+			if (cursorObj && savedCursorAmt > 250) {
+				cursorObj.amount = 250;
+			}
 
 			try {
 				Game.Draw();
+			} catch (err) {
+				// Restore interpolated globals cleanly even if a draw hook fails
 			} finally {
+				if (cursorObj) cursorObj.amount = savedCursorAmt;
 				Game.T = savedT;
 				Game.cookiesd = savedCookiesd;
 				Game.BigCookieSize = savedSize;
-				Game.prefs.fancy = savedFancy;
 				Game.prefs.animate = savedAnimate;
-				// Advance drawT once per logic tick, not per display frame
 				Game.drawT = allowSlowDom ? (savedDrawT + 1) : savedDrawT;
 			}
 
-			// Avoid redundant layout invalidation when cookie text is unchanged
-			if (cookiesEl) {
-				lastCookieMarkup = cookiesEl.innerHTML;
-			}
-
 			var frameMs = performance.now() - renderStart;
-			avgFrameMs = avgFrameMs * 0.9 + frameMs * 0.1;
+			avgFrameMs = avgFrameMs * 0.88 + frameMs * 0.12;
 
 			if (lastRenderAt > 0) {
 				var dt = now - lastRenderAt;
-				if (dt > 1 && dt < 200) {
-					var instHz = 1000 / dt;
-					detectedHz = detectedHz * 0.95 + instHz * 0.05;
+				if (dt > 1 && dt < 250) {
+					detectedHz = detectedHz * 0.94 + (1000 / dt) * 0.06;
 				}
 			}
 			lastRenderAt = now;
@@ -214,9 +240,9 @@
 
 				var budgetMs = 1000 / Math.max(30, Math.min(360, detectedHz));
 				if (Pilot.config.adaptiveThrottle) {
-					if (avgFrameMs > budgetMs * 0.78) {
+					if (avgFrameMs > budgetMs * 0.72) {
 						throttleLevel = Math.min(2, throttleLevel + 1);
-					} else if (avgFrameMs < budgetMs * 0.4 && throttleLevel > 0) {
+					} else if (avgFrameMs < budgetMs * 0.38 && throttleLevel > 0) {
 						throttleLevel--;
 					}
 				} else {
@@ -228,6 +254,7 @@
 		function tick(now) {
 			if (!active) return;
 			rafId = window.requestAnimationFrame(tick);
+			lastRafAt = now;
 
 			if (!lastNow) {
 				lastNow = now;
@@ -242,7 +269,6 @@
 			accumulator += dt;
 			logicStepsThisFrame = 0;
 
-			// Keep Game.fps pinned to 30 so buffs, shimmers, and minigame timers never drift
 			if (Game.fps !== LOGIC_HZ) Game.fps = LOGIC_HZ;
 
 			var steps = 0;
@@ -255,30 +281,39 @@
 				accumulator = 0;
 			}
 
-			if (onFrameCallback) onFrameCallback(now);
+			// Always run clicker & HUD even if logic hit an exception
+			safeCall(onFrameCallback, now);
 
 			var alpha = Math.max(0, Math.min(0.999, accumulator / STEP_MS));
 			renderInterpolated(now, alpha);
 		}
 
+		// Watchdog fallback: if rAF stalls (minimized, occluded, or moved to another Wayland workspace
+		// where document.visibilityState stays "visible"), keep logic and clicking running at full speed.
 		function backgroundTick() {
-			if (!active || Game.visible || Game.timedout) return;
+			if (!active) return;
 			var now = performance.now();
+			if (lastRafAt > 0 && (now - lastRafAt) < 120) return;
+			if (!rafId) rafId = window.requestAnimationFrame(tick);
+
+			keepAwake();
+			if (Game.timedout) return;
+
 			if (!lastNow) lastNow = now;
 			var dt = now - lastNow;
 			lastNow = now;
 			if (dt < 0) dt = 0;
-			if (dt > 5000) dt = 5000;
+			if (dt > 3000) dt = 3000;
 
 			accumulator += dt;
 			logicStepsThisFrame = 0;
 			var steps = 0;
-			while (accumulator >= STEP_MS && steps < 30) {
+			while (accumulator >= STEP_MS && steps < 20) {
 				accumulator -= STEP_MS;
 				stepLogic();
 				steps++;
 			}
-			if (onFrameCallback) onFrameCallback(now);
+			safeCall(onFrameCallback, now);
 		}
 
 		function start(hooks) {
@@ -289,10 +324,9 @@
 			if (!origLoop) origLoop = Game.Loop;
 			if (!origTextParticlesUpdate) origTextParticlesUpdate = Game.textParticlesUpdate;
 			if (!origNotesDraw) origNotesDraw = Game.NotesDraw;
+			if (!origDrawBuildings) origDrawBuildings = Game.DrawBuildings;
 
-			// Stop vanilla 30Hz setTimeout loop
 			Game.Loop = function () {};
-			// We drive these inside fixed 30Hz stepLogic so high-Hz renders don't speed them up
 			Game.textParticlesUpdate = function () {};
 			Game.NotesDraw = function () {};
 
@@ -300,6 +334,7 @@
 			prevCookiesd = Game.cookiesd || 0;
 			prevBigCookieSize = Game.BigCookieSize || 1;
 			lastNow = 0;
+			lastRafAt = 0;
 			lastRenderAt = 0;
 			accumulator = 0;
 			frameCount = 0;
@@ -307,7 +342,7 @@
 			active = true;
 
 			rafId = window.requestAnimationFrame(tick);
-			bgTimer = window.setInterval(backgroundTick, 100);
+			bgTimer = window.setInterval(backgroundTick, 50);
 		}
 
 		function stop() {
@@ -337,8 +372,7 @@
 				fps: active ? measuredFps : Math.round(Game.fps || 30),
 				targetHz: Math.round(detectedHz),
 				frameMs: Math.round(avgFrameMs * 10) / 10,
-				throttleLevel: throttleLevel,
-				lastMarkupLen: lastCookieMarkup.length
+				throttleLevel: throttleLevel
 			};
 		}
 
@@ -359,6 +393,7 @@
 		var windowClicks = 0;
 		var windowStart = 0;
 		var liveCps = 0;
+		var watchdogId = 0;
 
 		function canClickNow() {
 			if (!Pilot.config.enabled || !Pilot.config.autoClick) return false;
@@ -407,8 +442,6 @@
 			}
 		}
 
-		// Accumulator aligns any target CPS (including 50/s) cleanly to 60/120/144/240 Hz frames
-		// with zero background timer polling and bounded per-frame work.
 		function step(nowMs) {
 			var now = nowMs || performance.now();
 			if (!canClickNow()) {
@@ -422,7 +455,7 @@
 			var dtSec = lastTickAt > 0 ? Math.min(0.25, Math.max(0, (now - lastTickAt) / 1000)) : 0.016;
 			lastTickAt = now;
 
-			clickDebt = Math.min(25, clickDebt + targetRate * dtSec);
+			clickDebt = Math.min(120, clickDebt + targetRate * dtSec);
 			var batch = Math.floor(clickDebt);
 			var executed = 0;
 
@@ -432,13 +465,36 @@
 				var playSndOnce = Pilot.config.clickAudio && (now - lastSoundAt) >= 120;
 				var wallNow = Date.now();
 
-				for (var i = 0; i < batch; i++) {
-					// Avoid 60 Hz (16.67 ms) vs 20 ms phase beating; overall cadence stays capped to targetRate
-					Game.lastClick = wallNow - 25;
-					if (performQuietClick(showVisualOnce && i === 0, playSndOnce && i === 0)) {
-						executed++;
+				if (targetRate <= 50 || batch === 1) {
+					// Vanilla-cap path: every click runs directly through Game.ClickCookie
+					for (var i = 0; i < batch; i++) {
+						Game.lastClick = 0;
+						if (performQuietClick(showVisualOnce && i === 0, playSndOnce && i === 0)) {
+							executed++;
+						}
+					}
+				} else {
+					// Overdrive batching: fire first click through full Game.ClickCookie (hooks, Uncanny clicker,
+					// Shimmering veil, visuals) and fold remaining clicks cleanly through Game.Earn for zero stutter.
+					Game.lastClick = 0;
+					if (performQuietClick(showVisualOnce, playSndOnce)) {
+						executed = 1;
+						var extra = batch - 1;
+						if (extra > 0) {
+							var perClick = Game.computedMouseCps || 0;
+							if (perClick > 0) {
+								var extraCookies = perClick * extra;
+								Game.Earn(extraCookies);
+								Game.handmadeCookies += extraCookies;
+							}
+							Game.cookieClicks += extra;
+							Game.clicksThisSession += extra;
+							Game.lastClick = wallNow;
+							executed += extra;
+						}
 					}
 				}
+
 				if (showVisualOnce && executed > 0) {
 					lastVisualAt = now;
 					pulseCookieBounce();
@@ -447,6 +503,17 @@
 			}
 
 			recordClicks(executed, now);
+		}
+
+		// Independent safety timer ensures clicking never halts even if rAF or another mod pauses
+		function startWatchdog() {
+			if (watchdogId) return;
+			watchdogId = window.setInterval(function () {
+				var now = performance.now();
+				if (lastTickAt === 0 || (now - lastTickAt) >= 90) {
+					try { step(now); } catch (err) {}
+				}
+			}, 60);
 		}
 
 		function getEffectiveClickRate() {
@@ -462,6 +529,7 @@
 		}
 
 		return {
+			startWatchdog: startWatchdog,
 			step: step,
 			getEffectiveClickRate: getEffectiveClickRate,
 			getStats: getStats
@@ -470,7 +538,7 @@
 
 	// --- economy ---
 	var Economy = (function () {
-		// Upgrades that should never be bought by the generic ROI loop
+		// Upgrades excluded from the generic ROI buyer
 		var IGNORED_UPGRADES = {
 			'Chocolate egg': true,          // Held for pre-ascension Earth Shatterer cashout
 			'Elder Covenant': true,         // Permanent -5% CpS penalty; use Elder Pledge instead
@@ -492,7 +560,7 @@
 			'Elder Pledge': true            // Managed explicitly by Grandmapocalypse policy
 		};
 
-		// Non-CpS upgrades whose indirect value is massive; valued via equivalent CpS multiplier
+		// Indirect/unlock upgrades valued via equivalent income multiplier
 		var STRATEGIC_MULTIPLIERS = {
 			'Lucky day': 0.55,
 			'Serendipity': 0.65,
@@ -524,10 +592,17 @@
 			'Fortune #104': 0.2
 		};
 
-		var ACHIEVEMENT_THRESHOLDS = [1, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500, 550, 600, 650, 700];
+		var ACHIEVEMENT_THRESHOLDS = [1, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500, 550, 600, 650, 700, 750, 800, 900, 1000];
+
+		// Cached exact delta-income per item, refreshed incrementally (<= 2 dry-runs/tick) so frames never spike
+		var exactCache = {};
+		var probeCursor = 0;
+		var lastBaseRawCps = 0;
+		var lastBaseMouseCps = 0;
+		var lastGlobalMult = 1;
+		var lastBaseProbeAt = 0;
 
 		var planCache = {
-			computedAt: 0,
 			best: null,
 			candidates: [],
 			baseIncome: 0,
@@ -541,9 +616,8 @@
 			return false;
 		}
 
-		// Snapshot and restore globals around dry-run Game.CalculateGains so we never
-		// leak CpS achievements, inflate cookiesPsRawHighest, or read temporary buff distortion.
-		function measureUnbuffedState() {
+		// Run one or a few dry-run CalculateGains probes safely without leaking achievements or rawHigh
+		function withDryRunSandbox(fn) {
 			var savedWin = Game.Win;
 			var savedBuffs = Game.buffs;
 			var savedCookiesPs = Game.cookiesPs;
@@ -563,19 +637,19 @@
 			}
 
 			var clickRate = Clicker.getEffectiveClickRate();
+			Game.Win = function () {};
+			Game.buffs = {};
 
 			function evalCurrent() {
 				Game.CalculateGains();
 				var cps = Game.cookiesPsRaw || 0;
-				var clickCps = (Game.computedMouseCps || 0) * clickRate;
-				return {
-					cps: cps,
-					mouseCps: Game.computedMouseCps || 0,
-					total: cps + clickCps
-				};
+				var mouse = Game.computedMouseCps || 0;
+				return { cps: cps, mouse: mouse, total: cps + mouse * clickRate };
 			}
 
-			function restore() {
+			try {
+				return fn(evalCurrent);
+			} finally {
 				Game.Win = savedWin;
 				Game.buffs = savedBuffs;
 				Game.cookiesPs = savedCookiesPs;
@@ -591,21 +665,137 @@
 					Game.ObjectsById[j].storedTotalCps = storedTotal[j];
 				}
 			}
+		}
 
-			Game.Win = function () {};
-			Game.buffs = {};
+		function refreshBaseRates(force) {
+			var now = performance.now();
+			var hasBuffs = false;
+			for (var k in Game.buffs) { hasBuffs = true; break; }
 
-			return {
-				evalCurrent: evalCurrent,
-				restore: restore
-			};
+			if (!hasBuffs) {
+				lastBaseRawCps = Game.cookiesPsRaw || 0;
+				lastBaseMouseCps = Game.computedMouseCps || 0;
+				var bSum = (Game.buildingCps || 0) + (Game.Has('"egg"') ? 9 : 0);
+				lastGlobalMult = bSum > 0 ? (lastBaseRawCps / bSum) : 1;
+				lastBaseProbeAt = now;
+				return;
+			}
+
+			// While buffs are active, measure exact unbuffed mouseCps at most once every 2s
+			lastBaseRawCps = Game.cookiesPsRaw || 0;
+			var bSum2 = (Game.buildingCps || 0) + (Game.Has('"egg"') ? 9 : 0);
+			lastGlobalMult = bSum2 > 0 ? (lastBaseRawCps / bSum2) : 1;
+			if (force || now - lastBaseProbeAt > 2000 || lastBaseMouseCps <= 0) {
+				withDryRunSandbox(function (evalCurrent) {
+					var cur = evalCurrent();
+					lastBaseRawCps = cur.cps;
+					lastBaseMouseCps = cur.mouse;
+				});
+				lastBaseProbeAt = now;
+			}
+		}
+
+		// Time-sliced exact simulator: probes at most `budget` items per logic tick (< 1.5 ms)
+		// so exact synergy/kitten/cursor deltas stay fresh without ever causing a frame spike.
+		function probeIncremental(maxProbes) {
+			var queue = [];
+			for (var i = 0; i < Game.ObjectsById.length; i++) {
+				if (!Game.ObjectsById[i].locked) queue.push({ kind: 'b', ref: Game.ObjectsById[i], key: 'b:' + i });
+			}
+			for (var u = 0; u < Game.UpgradesInStore.length; u++) {
+				var up = Game.UpgradesInStore[u];
+				if (!isIgnoredUpgrade(up)) queue.push({ kind: 'u', ref: up, key: 'u:' + up.id });
+			}
+			if (queue.length === 0) return;
+
+			var now = performance.now();
+			var toProbe = [];
+			// Prioritize uncached items first so brand-new upgrades get exact values immediately
+			for (var p = 0; p < queue.length && toProbe.length < maxProbes; p++) {
+				var idx = (probeCursor + p) % queue.length;
+				var item = queue[idx];
+				var cached = exactCache[item.key];
+				if (!cached || now - cached.at > 4500) {
+					toProbe.push(item);
+				}
+			}
+			probeCursor = (probeCursor + maxProbes) % queue.length;
+			if (toProbe.length === 0) return;
+
+			withDryRunSandbox(function (evalCurrent) {
+				var base = evalCurrent();
+				lastBaseRawCps = base.cps;
+				lastBaseMouseCps = base.mouse;
+
+				for (var t = 0; t < toProbe.length; t++) {
+					var entry = toProbe[t];
+					var after;
+					if (entry.kind === 'b') {
+						entry.ref.amount += 1;
+						Game.BuildingsOwned += 1;
+						after = evalCurrent();
+						entry.ref.amount -= 1;
+						Game.BuildingsOwned -= 1;
+					} else {
+						var prev = entry.ref.bought;
+						entry.ref.bought = 1;
+						after = evalCurrent();
+						entry.ref.bought = prev;
+					}
+					exactCache[entry.key] = {
+						deltaCps: Math.max(0, after.cps - base.cps),
+						deltaMouse: Math.max(0, after.mouse - base.mouse),
+						at: now
+					};
+				}
+			});
+		}
+
+		// Instant O(1) analytical estimate used before an item is probed or right after a burst purchase
+		function estimateBuildingDelta(b, clickRate) {
+			var cached = exactCache['b:' + b.id];
+			if (cached) {
+				return cached.deltaCps + cached.deltaMouse * clickRate;
+			}
+			var direct = (b.storedCps || 0) * lastGlobalMult;
+			// Cursor also boosts mouse clicks via Thousand Fingers; approximate cleanly until probed
+			if (b.id === 0 && direct <= 0) direct = 0.1 * lastGlobalMult;
+			return direct;
+		}
+
+		function estimateUpgradeDelta(up, baseCps, baseTotal, clickRate) {
+			var cached = exactCache['u:' + up.id];
+			var delta = cached ? (cached.deltaCps + cached.deltaMouse * clickRate) : 0;
+
+			if (!cached) {
+				// Fast analytical fallback on the exact frame a new upgrade unlocks
+				if (up.buildingTie && up.buildingTie.storedTotalCps > 0) {
+					delta = up.buildingTie.storedTotalCps * lastGlobalMult;
+				} else if (up.kitten) {
+					delta = baseCps * Math.max(0.1, Game.milkProgress * 0.15);
+				} else if (up.pool === 'cookie') {
+					var pwr = typeof up.power === 'function' ? up.power(up) : (up.power || 2);
+					delta = baseCps * (pwr * 0.01);
+				} else if (/mouse|finger|plastic|iron|titanium|adamantium|unobtainium|eludium|wishalloy|fantasteel|nevercrack|armythril|technobsidian|plasmarble|miraculite|aetherice|omniplast/i.test(up.name)) {
+					delta = (lastBaseMouseCps * 0.5 + baseCps * 0.01) * clickRate;
+				}
+			}
+
+			var stratMult = STRATEGIC_MULTIPLIERS[up.name];
+			if (stratMult) {
+				delta = Math.max(delta, baseTotal * stratMult);
+			} else if (up.pool === 'tech') {
+				delta = Math.max(delta, baseTotal * 0.25);
+			} else if (delta <= 0 && up.pool === 'cookie') {
+				delta = baseCps * 0.02;
+			}
+
+			return delta;
 		}
 
 		function computeBankFloor(rawCps) {
 			if (!Pilot.config.luckyReserve) return 0;
 			if (rawCps < 5000) return 0;
-			// Lucky! pays min(cookies * 0.15, cps * 900) => cap at 6000 * cps.
-			// During Frenzy + Get Lucky, cap scales to 42000 * cps; scale reserve smoothly.
 			if (Game.Has('Get lucky') && Game.cookies >= rawCps * 12000) {
 				return rawCps * 42000;
 			}
@@ -619,135 +809,96 @@
 			var nextAmt = building.amount + 1;
 			for (var i = 0; i < ACHIEVEMENT_THRESHOLDS.length; i++) {
 				if (nextAmt === ACHIEVEMENT_THRESHOLDS[i]) {
-					// Unlocking a building achievement adds +4% milk, boosting all kittens
 					return Game.Has('Kitten helpers') ? 0.04 : 0.015;
 				}
 			}
 			return 0;
 		}
 
-		function evaluateCandidates(force) {
-			var now = performance.now();
-			if (!force && now - planCache.computedAt < 900 && planCache.best) {
-				return planCache;
-			}
+		function buildPlan() {
+			refreshBaseRates(false);
+			var clickRate = Clicker.getEffectiveClickRate();
+			var baseCps = lastBaseRawCps;
+			var baseTotal = Math.max(0.1, baseCps + lastBaseMouseCps * clickRate);
+			var bankFloor = computeBankFloor(baseCps);
+			var spendable = Math.max(0, Game.cookies - bankFloor);
 
-			var sim = measureUnbuffedState();
 			var candidates = [];
-			var base;
 
-			try {
-				base = sim.evalCurrent();
-				var baseTotal = Math.max(0.1, base.total);
-				var bankFloor = computeBankFloor(base.cps);
-				var spendable = Math.max(0, Game.cookies - bankFloor);
+			for (var i = 0; i < Game.ObjectsById.length; i++) {
+				var b = Game.ObjectsById[i];
+				if (b.locked) continue;
+				var price = b.getPrice();
+				if (!isFinite(price) || price <= 0) continue;
 
-				// Evaluate every unlocked building (single unit purchase for accurate marginal ROI)
-				for (var i = 0; i < Game.ObjectsById.length; i++) {
-					var b = Game.ObjectsById[i];
-					if (b.locked) continue;
+				var delta = estimateBuildingDelta(b, clickRate);
+				var milestone = getMilestoneBonus(b);
+				if (milestone > 0) delta += baseCps * milestone;
+				if (delta <= 0) continue;
 
-					var price = b.getPrice();
-					if (!isFinite(price) || price <= 0) continue;
+				var payback = price / delta;
+				var rawWait = Math.max(0, price - Game.cookies) / baseTotal;
+				var resWait = Math.max(0, price - spendable) / baseTotal;
+				// Allow spending reserve for items that boost income significantly (>= 3% jump) or pay back quickly
+				var bypassReserve = payback < 480 || (delta / baseTotal) >= 0.03;
+				var effWait = bypassReserve ? rawWait : resWait;
 
-					b.amount += 1;
-					Game.BuildingsOwned += 1;
-					var after = sim.evalCurrent();
-					b.amount -= 1;
-					Game.BuildingsOwned -= 1;
-
-					var delta = Math.max(0, after.total - base.total);
-					var milestone = getMilestoneBonus(b);
-					if (milestone > 0) {
-						delta += base.cps * milestone;
-					}
-
-					if (delta <= 0) continue;
-
-					var wait = Math.max(0, price - spendable) / baseTotal;
-					var rawWait = Math.max(0, price - Game.cookies) / baseTotal;
-					var payback = price / delta;
-					// Never stall behind bankFloor if an upgrade/building pays back in under 8 minutes
-					var effWait = payback < 480 ? rawWait : wait;
-
-					candidates.push({
-						kind: 'building',
-						id: b.id,
-						name: b.name,
-						ref: b,
-						price: price,
-						delta: delta,
-						payback: payback,
-						wait: effWait,
-						score: effWait + payback,
-						useReserve: payback < 480
-					});
-				}
-
-				// Evaluate all visible store upgrades
-				for (var u = 0; u < Game.UpgradesInStore.length; u++) {
-					var up = Game.UpgradesInStore[u];
-					if (isIgnoredUpgrade(up)) continue;
-
-					var uPrice = up.getPrice();
-					if (!isFinite(uPrice) || uPrice <= 0) continue;
-
-					var prevBought = up.bought;
-					up.bought = 1;
-					var uAfter = sim.evalCurrent();
-					up.bought = prevBought;
-
-					var uDelta = Math.max(0, uAfter.total - base.total);
-
-					// Value indirect/unlock upgrades so the bot buys Lucky day, Get lucky, Dragon, Research, etc.
-					var stratMult = STRATEGIC_MULTIPLIERS[up.name];
-					if (stratMult) {
-						uDelta = Math.max(uDelta, baseTotal * stratMult);
-					} else if (up.pool === 'tech') {
-						uDelta = Math.max(uDelta, baseTotal * 0.25);
-					} else if (uDelta <= 0 && up.pool === 'cookie') {
-						uDelta = base.cps * 0.02;
-					}
-
-					if (uDelta <= 0) continue;
-
-					var uWait = Math.max(0, uPrice - spendable) / baseTotal;
-					var uRawWait = Math.max(0, uPrice - Game.cookies) / baseTotal;
-					var uPayback = uPrice / uDelta;
-					var uEffWait = uPayback < 600 ? uRawWait : uWait;
-
-					candidates.push({
-						kind: 'upgrade',
-						id: up.id,
-						name: up.name,
-						ref: up,
-						price: uPrice,
-						delta: uDelta,
-						payback: uPayback,
-						wait: uEffWait,
-						score: uEffWait + uPayback,
-						useReserve: uPayback < 600
-					});
-				}
-
-				candidates.sort(function (a, b) {
-					return a.score - b.score;
+				candidates.push({
+					kind: 'building',
+					id: b.id,
+					name: b.name,
+					ref: b,
+					price: price,
+					delta: delta,
+					payback: payback,
+					wait: effWait,
+					score: effWait + payback,
+					useReserve: bypassReserve
 				});
-
-				planCache.computedAt = now;
-				planCache.candidates = candidates;
-				planCache.best = candidates.length > 0 ? candidates[0] : null;
-				planCache.baseIncome = baseTotal;
-				planCache.bankFloor = bankFloor;
-			} finally {
-				sim.restore();
 			}
 
+			for (var u = 0; u < Game.UpgradesInStore.length; u++) {
+				var up = Game.UpgradesInStore[u];
+				if (isIgnoredUpgrade(up)) continue;
+				var uPrice = up.getPrice();
+				if (!isFinite(uPrice) || uPrice <= 0) continue;
+
+				var uDelta = estimateUpgradeDelta(up, baseCps, baseTotal, clickRate);
+				if (uDelta <= 0) continue;
+
+				var uPayback = uPrice / uDelta;
+				var uRawWait = Math.max(0, uPrice - Game.cookies) / baseTotal;
+				var uResWait = Math.max(0, uPrice - spendable) / baseTotal;
+				var uBypassReserve = uPayback < 600 || (uDelta / baseTotal) >= 0.025 || !!STRATEGIC_MULTIPLIERS[up.name];
+				var uEffWait = uBypassReserve ? uRawWait : uResWait;
+
+				candidates.push({
+					kind: 'upgrade',
+					id: up.id,
+					name: up.name,
+					ref: up,
+					price: uPrice,
+					delta: uDelta,
+					payback: uPayback,
+					wait: uEffWait,
+					score: uEffWait + uPayback,
+					useReserve: uBypassReserve
+				});
+			}
+
+			candidates.sort(function (a, b) {
+				return a.score - b.score;
+			});
+
+			planCache.candidates = candidates;
+			planCache.best = candidates.length > 0 ? candidates[0] : null;
+			planCache.baseIncome = baseTotal;
+			planCache.bankFloor = bankFloor;
 			return planCache;
 		}
 
-		// Buy a secondary item while saving for `best` only if it strictly accelerates reaching `best`
-		function findAcceleratingFiller(plan) {
+		// Pick the smartest currently affordable item to buy while saving for `best`
+		function pickSmartSecondary(plan) {
 			var best = plan.best;
 			if (!best) return null;
 
@@ -761,20 +912,24 @@
 				var avail = c.useReserve ? Game.cookies : Math.max(0, Game.cookies - plan.bankFloor);
 				if (c.price > avail) continue;
 
+				// 1. Strictly shortens ETA to `best`
 				var newIncome = income + c.delta;
-				var remainingAfterBuy = Math.max(0, best.price - (avail - c.price));
-				var timeWithFiller = remainingAfterBuy / newIncome;
+				var timeWithFiller = Math.max(0, best.price - (avail - c.price)) / newIncome;
+				if (timeWithFiller < timeToBestNow) return c;
 
-				if (timeWithFiller + 0.5 < timeToBestNow) {
-					return c;
-				}
+				// 2. Cheap permanent upgrade (<= 15% of target price) — snap up instantly without stalling `best`
+				if (c.kind === 'upgrade' && c.price <= best.price * 0.15) return c;
+
+				// 3. Very cheap building (<= 3% of target price) with competitive payback (or long wait for `best`)
+				if (c.kind === 'building' && c.price <= best.price * 0.03 && c.payback <= best.payback * 3.5) return c;
+
+				// 4. Do not stall all purchases for > 2 minutes when strong affordable items are waiting
+				if (timeToBestNow > 120 && c.payback <= best.payback * 2.2) return c;
 			}
 			return null;
 		}
 
 		function handleGrandmapocalypsePledge() {
-			// Stay in wrath while farming Halloween cookies; otherwise pledge once Elder Pact is done
-			// so Golden Cookie combos (Frenzy + Click Frenzy) dominate income.
 			if (Game.elderWrath < 3) return false;
 			if (Game.season === 'halloween') return false;
 
@@ -782,42 +937,53 @@
 			if (!pledge || pledge.bought || !Game.HasUnlocked('Elder Pledge')) return false;
 			var price = pledge.getPrice();
 			if (price <= Game.cookies && price < Math.max(1, Game.cookiesPsRaw * 120)) {
-				// Let players keep wrinklers if autoWrinklers is on and combos aren't unlocked yet
 				if (Game.Has('Get lucky') || Game.Objects['Wizard tower'].level >= 1) {
-					pledge.buy();
+					pledge.buy(1);
 					return true;
 				}
 			}
 			return false;
 		}
 
-		function executePurchase(item) {
+		// Buy a building in smart bulk (x100 / x10 / x1) when multiples are easily affordable and still cheap
+		function executeBuildingPurchase(item, avail, nextCompetitorPrice) {
+			var b = item.ref;
+			var qty = 1;
+			var maxSpend = nextCompetitorPrice > 0 ? Math.min(avail, nextCompetitorPrice * 0.25) : avail * 0.4;
+
+			if (b.getSumPrice(100) <= maxSpend) qty = 100;
+			else if (b.getSumPrice(10) <= maxSpend) qty = 10;
+
+			if (Game.cookies < b.getSumPrice(qty)) qty = 1;
+			if (Game.cookies < b.getPrice()) return false;
+
+			var prevMode = Game.buyMode;
+			var prevBulk = Game.buyBulk;
+			Game.buyMode = 1;
+			Game.buyBulk = qty;
+			var beforeAmt = b.amount;
+			try {
+				b.buy(qty);
+			} finally {
+				Game.buyMode = prevMode;
+				Game.buyBulk = prevBulk;
+			}
+			return b.amount > beforeAmt;
+		}
+
+		function executePurchase(item, avail, bestPrice) {
 			if (!item || !item.ref) return false;
 			if (item.kind === 'upgrade') {
 				if (item.ref.bought || !item.ref.canBuy()) return false;
-				var bought = item.ref.buy(1);
-				if (bought) {
-					planCache.computedAt = 0;
+				var ok = item.ref.buy(1);
+				if (ok) {
+					delete exactCache['u:' + item.id];
 					return true;
 				}
 				return false;
 			}
 			if (item.kind === 'building') {
-				var price = item.ref.getPrice();
-				if (Game.cookies < price) return false;
-				// Force buy-1 mode cleanly regardless of user's storeBulk selection
-				var prevMode = Game.buyMode;
-				var prevBulk = Game.buyBulk;
-				Game.buyMode = 1;
-				Game.buyBulk = 1;
-				try {
-					item.ref.buy(1);
-				} finally {
-					Game.buyMode = prevMode;
-					Game.buyBulk = prevBulk;
-				}
-				planCache.computedAt = 0;
-				return true;
+				return executeBuildingPurchase(item, avail, bestPrice);
 			}
 			return false;
 		}
@@ -826,41 +992,61 @@
 			if (!Pilot.config.enabled || !Pilot.config.autoBuy) return;
 			if (Game.OnAscend || Game.AscendTimer > 0 || Game.ReincarnateTimer > 0) return;
 
-			if (handleGrandmapocalypsePledge()) {
-				planCache.computedAt = 0;
-			}
+			// Refresh 2 exact probes per tick (< 1.5 ms) so synergies & kittens stay 100% accurate with zero lag
+			probeIncremental(2);
 
-			// Cap purchases per logic step so massive cookie bursts (Lucky/Click Frenzy) spend smoothly
-			for (var n = 0; n < 3; n++) {
-				var plan = evaluateCandidates(n > 0);
+			var boughtAny = handleGrandmapocalypsePledge();
+			var burstStart = performance.now();
+
+			// Instant burst loop: snaps up every optimal affordable item immediately within a 4 ms frame budget
+			for (var n = 0; n < 40; n++) {
+				if (n > 0 && (performance.now() - burstStart) > 4.0) break;
+
+				var plan = buildPlan();
 				if (!plan.best) break;
 
 				var avail = plan.best.useReserve
 					? Game.cookies
 					: Math.max(0, Game.cookies - plan.bankFloor);
 
-				if (plan.best.price <= avail) {
-					if (!executePurchase(plan.best)) break;
-					continue;
-				}
+				var chosen = null;
+				var chosenAvail = avail;
 
-				if (!Pilot.config.smartSave) {
-					// Greedy fallback: buy best currently affordable candidate
-					var boughtAny = false;
+				if (plan.best.price <= avail) {
+					chosen = plan.best;
+				} else if (!Pilot.config.smartSave) {
 					for (var i = 1; i < plan.candidates.length; i++) {
 						var c = plan.candidates[i];
 						var cAvail = c.useReserve ? Game.cookies : Math.max(0, Game.cookies - plan.bankFloor);
-						if (c.price <= cAvail && executePurchase(c)) {
-							boughtAny = true;
+						if (c.price <= cAvail) {
+							chosen = c;
+							chosenAvail = cAvail;
 							break;
 						}
 					}
-					if (!boughtAny) break;
 				} else {
-					var filler = findAcceleratingFiller(plan);
-					if (filler && executePurchase(filler)) continue;
-					break;
+					chosen = pickSmartSecondary(plan);
+					if (chosen) {
+						chosenAvail = chosen.useReserve ? Game.cookies : Math.max(0, Game.cookies - plan.bankFloor);
+					}
 				}
+
+				if (!chosen) break;
+
+				var purchased = executePurchase(chosen, chosenAvail, plan.best.price);
+				if (!purchased) break;
+				boughtAny = true;
+
+				// After buying an upgrade, recalculate gains once immediately so follow-up buys use updated CpS
+				if (chosen.kind === 'upgrade') {
+					Game.CalculateGains();
+					invalidate();
+				}
+			}
+
+			if (boughtAny) {
+				Game.recalculateGains = 1;
+				buildPlan();
 			}
 		}
 
@@ -868,7 +1054,8 @@
 			if (!planCache.best) return null;
 			var best = planCache.best;
 			var income = Math.max(0.1, planCache.baseIncome);
-			var eta = Math.max(0, best.price - Game.cookies) / income;
+			var avail = best.useReserve ? Game.cookies : Math.max(0, Game.cookies - planCache.bankFloor);
+			var eta = Math.max(0, best.price - avail) / income;
 			return {
 				name: best.name,
 				kind: best.kind,
@@ -879,12 +1066,13 @@
 		}
 
 		function invalidate() {
-			planCache.computedAt = 0;
+			exactCache = {};
+			probeCursor = 0;
 		}
 
 		return {
 			step: step,
-			evaluateCandidates: evaluateCandidates,
+			evaluateCandidates: buildPlan,
 			getNextTarget: getNextTarget,
 			invalidate: invalidate
 		};
@@ -2323,6 +2511,7 @@
 			this.initialized = true;
 
 			this.applyRenderMode();
+			Clicker.startWatchdog();
 			UI.init();
 
 			Game.registerHook('reincarnate', function () {
@@ -2336,15 +2525,15 @@
 		},
 
 		onFrame: function (now) {
-			Clicker.step(now);
-			UI.updateHud(false);
+			try { Clicker.step(now); } catch (err) {}
+			try { UI.updateHud(false); } catch (err) {}
 		},
 
 		onLogic: function () {
-			Shimmers.step();
-			Economy.step();
-			Minigames.step();
-			Progression.step();
+			try { Shimmers.step(); } catch (err) {}
+			try { Economy.step(); } catch (err) {}
+			try { Minigames.step(); } catch (err) {}
+			try { Progression.step(); } catch (err) {}
 		},
 
 		applyRenderMode: function () {

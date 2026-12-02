@@ -6,6 +6,7 @@
 		var windowClicks = 0;
 		var windowStart = 0;
 		var liveCps = 0;
+		var watchdogId = 0;
 
 		function canClickNow() {
 			if (!Pilot.config.enabled || !Pilot.config.autoClick) return false;
@@ -54,8 +55,6 @@
 			}
 		}
 
-		// Accumulator aligns any target CPS (including 50/s) cleanly to 60/120/144/240 Hz frames
-		// with zero background timer polling and bounded per-frame work.
 		function step(nowMs) {
 			var now = nowMs || performance.now();
 			if (!canClickNow()) {
@@ -69,7 +68,7 @@
 			var dtSec = lastTickAt > 0 ? Math.min(0.25, Math.max(0, (now - lastTickAt) / 1000)) : 0.016;
 			lastTickAt = now;
 
-			clickDebt = Math.min(25, clickDebt + targetRate * dtSec);
+			clickDebt = Math.min(120, clickDebt + targetRate * dtSec);
 			var batch = Math.floor(clickDebt);
 			var executed = 0;
 
@@ -79,13 +78,36 @@
 				var playSndOnce = Pilot.config.clickAudio && (now - lastSoundAt) >= 120;
 				var wallNow = Date.now();
 
-				for (var i = 0; i < batch; i++) {
-					// Avoid 60 Hz (16.67 ms) vs 20 ms phase beating; overall cadence stays capped to targetRate
-					Game.lastClick = wallNow - 25;
-					if (performQuietClick(showVisualOnce && i === 0, playSndOnce && i === 0)) {
-						executed++;
+				if (targetRate <= 50 || batch === 1) {
+					// Vanilla-cap path: every click runs directly through Game.ClickCookie
+					for (var i = 0; i < batch; i++) {
+						Game.lastClick = 0;
+						if (performQuietClick(showVisualOnce && i === 0, playSndOnce && i === 0)) {
+							executed++;
+						}
+					}
+				} else {
+					// Overdrive batching: fire first click through full Game.ClickCookie (hooks, Uncanny clicker,
+					// Shimmering veil, visuals) and fold remaining clicks cleanly through Game.Earn for zero stutter.
+					Game.lastClick = 0;
+					if (performQuietClick(showVisualOnce, playSndOnce)) {
+						executed = 1;
+						var extra = batch - 1;
+						if (extra > 0) {
+							var perClick = Game.computedMouseCps || 0;
+							if (perClick > 0) {
+								var extraCookies = perClick * extra;
+								Game.Earn(extraCookies);
+								Game.handmadeCookies += extraCookies;
+							}
+							Game.cookieClicks += extra;
+							Game.clicksThisSession += extra;
+							Game.lastClick = wallNow;
+							executed += extra;
+						}
 					}
 				}
+
 				if (showVisualOnce && executed > 0) {
 					lastVisualAt = now;
 					pulseCookieBounce();
@@ -94,6 +116,17 @@
 			}
 
 			recordClicks(executed, now);
+		}
+
+		// Independent safety timer ensures clicking never halts even if rAF or another mod pauses
+		function startWatchdog() {
+			if (watchdogId) return;
+			watchdogId = window.setInterval(function () {
+				var now = performance.now();
+				if (lastTickAt === 0 || (now - lastTickAt) >= 90) {
+					try { step(now); } catch (err) {}
+				}
+			}, 60);
 		}
 
 		function getEffectiveClickRate() {
@@ -109,6 +142,7 @@
 		}
 
 		return {
+			startWatchdog: startWatchdog,
 			step: step,
 			getEffectiveClickRate: getEffectiveClickRate,
 			getStats: getStats
