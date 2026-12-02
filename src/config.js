@@ -1,6 +1,6 @@
 	var MOD_ID = 'cookiepilot';
 	var MOD_NAME = 'CookiePilot';
-	var MOD_VERSION = '1.0.0';
+	var MOD_VERSION = '1.1.0';
 	var MOD_URL = 'https://ancymon.dev/CookiePilot/';
 	var REPO_URL = 'https://github.com/ancym0n/CookiePilot';
 

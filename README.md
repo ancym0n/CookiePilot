@@ -3,7 +3,7 @@
 ![CookiePilot Banner](assets/banner.png)
 
 <p>
-  <a href="https://github.com/ancym0n/CookiePilot/releases"><img src="https://img.shields.io/badge/Version-1.0.0-d49836?labelColor=1b1511&style=for-the-badge" alt="Version" /></a>
+  <a href="https://github.com/ancym0n/CookiePilot/releases"><img src="https://img.shields.io/badge/Version-1.1.0-d49836?labelColor=1b1511&style=for-the-badge" alt="Version" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-5fc18c?labelColor=1b1511&style=for-the-badge" alt="GPLv3 License" /></a>
   <a href="https://ancymon.dev/CookiePilot/"><img src="https://img.shields.io/badge/Website-ancymon.dev-f7c96e?labelColor=1b1511&style=for-the-badge" alt="Website" /></a>
   <img src="https://img.shields.io/badge/Cookie_Clicker-v2.053-8a6a3a?labelColor=1b1511&style=for-the-badge" alt="Cookie Clicker 2.053" />

@@ -11,6 +11,7 @@
 			this.initialized = true;
 
 			this.applyRenderMode();
+			Clicker.startWatchdog();
 			UI.init();
 
 			Game.registerHook('reincarnate', function () {
@@ -24,15 +25,15 @@
 		},
 
 		onFrame: function (now) {
-			Clicker.step(now);
-			UI.updateHud(false);
+			try { Clicker.step(now); } catch (err) {}
+			try { UI.updateHud(false); } catch (err) {}
 		},
 
 		onLogic: function () {
-			Shimmers.step();
-			Economy.step();
-			Minigames.step();
-			Progression.step();
+			try { Shimmers.step(); } catch (err) {}
+			try { Economy.step(); } catch (err) {}
+			try { Minigames.step(); } catch (err) {}
+			try { Progression.step(); } catch (err) {}
 		},
 
 		applyRenderMode: function () {

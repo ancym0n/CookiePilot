@@ -219,7 +219,7 @@ async function runTests() {
 		assert.ok(bootStats.diag.perf.frameMs < 25, `Render frame time should stay fast, got ${bootStats.diag.perf.frameMs}ms`);
 		console.log('[2/6] Auto-clicker, Economy brain & Native-Hz renderer: PASS');
 
-		// Test Overdrive clicker mode (150 CPS)
+		// Test Overdrive clicker mode (150 CPS) + rAF-stall watchdog resilience
 		await page.evaluate(() => {
 			Game.mods['cookiepilot'].setClickRate(150);
 		});
@@ -229,6 +229,41 @@ async function runTests() {
 		const odDelta = clicksAfterOD - clicksBeforeOD;
 		console.log(`      Overdrive 150/s delta in 1.2s: ${odDelta} clicks`);
 		assert.ok(odDelta >= 120, `Expected >=120 clicks in overdrive 150/s, got ${odDelta}`);
+
+		// Simulate rAF stopping while Game.visible stays true (e.g. Wayland workspace switch)
+		const stallBefore = await page.evaluate(() => {
+			window.__origRAF = window.requestAnimationFrame;
+			window.__heldRAFs = [];
+			window.requestAnimationFrame = (cb) => { window.__heldRAFs.push(cb); return 1; };
+			return Game.cookieClicks;
+		});
+		await page.waitForTimeout(900);
+		const stallAfter = await page.evaluate(() => {
+			window.requestAnimationFrame = window.__origRAF;
+			const held = window.__heldRAFs || [];
+			window.__heldRAFs = [];
+			held.forEach((cb) => window.requestAnimationFrame(cb));
+			return Game.cookieClicks;
+		});
+		const stallDelta = stallAfter - stallBefore;
+		console.log(`      rAF-stall click resilience (0.9s): ${stallDelta} clicks`);
+		assert.ok(stallDelta >= 70, `Clicker must keep running when rAF stalls, got ${stallDelta}`);
+
+		// Instant smart burst buying check: inject a cookie windfall and verify immediate multi-item spend
+		const burstResult = await page.evaluate(async () => {
+			const bBefore = Game.BuildingsOwned;
+			const uBefore = Game.UpgradesOwned;
+			Game.Earn(1e9);
+			await new Promise((r) => setTimeout(r, 600));
+			return {
+				buildingsBought: Game.BuildingsOwned - bBefore,
+				upgradesBought: Game.UpgradesOwned - uBefore
+			};
+		});
+		console.log('      Instant smart burst (0.6s after 1e9 windfall):', JSON.stringify(burstResult));
+		assert.ok(burstResult.buildingsBought >= 40, `Expected instant bulk building purchases (>=40), got ${burstResult.buildingsBought}`);
+		assert.ok(burstResult.upgradesBought >= 5, `Expected instant upgrade sweep (>=5), got ${burstResult.upgradesBought}`);
+
 		await page.evaluate(() => Game.mods['cookiepilot'].setClickRate(50));
 
 		// 2. Shimmers (Golden, Reindeer, Wrath combo protection), Fortune ticker, Shiny Wrinkler protection
