@@ -1,0 +1,11 @@
+{
+	"Name": "CookiePilot",
+	"ID": "cookiepilot",
+	"Author": "ancymon",
+	"Description": "Full autonomous autopilot for Cookie Clicker: optimal payback-based buying, golden cookie & Grimoire combos, Pantheon/Garden/Market automation, dragon & Santa progression, smart ascensions, and native refresh-rate rendering. Source: github.com/ancym0n/CookiePilot | ancymon.dev/CookiePilot",
+	"ModVersion": 1,
+	"GameVersion": 2.053,
+	"Date": "02/12/2026",
+	"Dependencies": [],
+	"AllowSteamAchievs": 1
+}
